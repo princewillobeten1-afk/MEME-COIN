@@ -1,0 +1,46 @@
+{
+  "name": "memeterminal",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "dev:3001": "next dev -p 3001",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "build-workers": "npx tsc workers/heliusStreamWorker.ts workers/alertWorker.ts --outDir dist-workers --module commonjs --target ES2020 --esModuleInterop --skipLibCheck",
+    "worker": "npm run build-workers && node dist-workers/workers/heliusStreamWorker.js",
+    "alert-worker": "npm run build-workers && node dist-workers/workers/alertWorker.js",
+    "init-db": "ts-node scripts/init-supabase-schema.ts"
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.2.4",
+    "@supabase/supabase-js": "^2.0.0",
+    "@tanstack/react-query": "^5.100.14",
+    "ably": "^1.2.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "framer-motion": "^12.40.0",
+    "lightweight-charts": "^5.2.0",
+    "lucide-react": "^1.16.0",
+    "next": "^15.5.18",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "shadcn-ui": "^0.9.5",
+    "tailwind-merge": "^3.6.0",
+    "ws": "^8.13.0",
+    "zustand": "^5.0.13"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/pg": "^8.6.0",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/ws": "^8.18.1",
+    "autoprefixer": "^10.4.19",
+    "pg": "^8.11.2",
+    "postcss": "^8.4.35",
+    "tailwindcss": "^3.4.4",
+    "ts-node": "^10.9.1",
+    "typescript": "^5.5.4"
+  }
+}

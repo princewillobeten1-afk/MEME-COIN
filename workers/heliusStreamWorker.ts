@@ -1,0 +1,127 @@
+import fs from 'fs'
+import WebSocket from 'ws'
+import { createClient } from '@supabase/supabase-js'
+import { getAblyRest } from '../lib/ablyClient'
+import { parseHeliusTransaction, enrichHeliusPayloadWithSignals } from '../lib/helius'
+import { parseAlchemyTransaction, enrichAlchemyPayloadWithSignals } from '../lib/alchemy'
+import { evaluateEventSignals } from '../lib/detectionRules'
+import { persistTokenAnalytics } from '../lib/tokenPersistence'
+
+// Load .env.local into process.env when running standalone
+try {
+  const env = fs.readFileSync('.env.local', 'utf8')
+  env.split(/\r?\n/).forEach((line) => {
+    const m = line.match(/^\s*([^#=]+?)\s*=\s*(.*)$/)
+    if (m) {
+      const k = m[1].trim()
+      let v = m[2].trim()
+      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1)
+      if (!process.env[k]) process.env[k] = v
+    }
+  })
+} catch (e) {
+  // ignore if file not present
+}
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
+const HELIUS_API_KEY = process.env.HELIUS_API_KEY
+const PROVIDER = (process.env.INGEST_PROVIDER || 'helius').toLowerCase()
+
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  throw new Error('Missing required env vars: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY')
+}
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
+const ably = getAblyRest()
+
+// Allow overriding the stream URL (useful for Alchemy or custom endpoints)
+const streamUrl = process.env.STREAM_URL || (PROVIDER === 'helius' && HELIUS_API_KEY ? `wss://api.helius.xyz?api-key=${HELIUS_API_KEY}` : '')
+
+if (!streamUrl) {
+  throw new Error('STREAM_URL is not configured and no provider-specific URL could be derived')
+}
+
+const ws = new WebSocket(streamUrl)
+
+ws.on('open', () => {
+  console.log('Helius stream connected')
+  // Adjust subscription payload as needed for your Helius stream configuration.
+  // For example, Helius may require a subscription event or explicit topics.
+  ws.send(JSON.stringify({ type: 'subscribe', topic: 'transactions' }))
+})
+
+ws.on('message', async (data: WebSocket.Data) => {
+  try {
+    const message = typeof data === 'string' ? data : data.toString('utf8')
+    const payload = JSON.parse(message)
+    if (!payload || !payload.signature) return
+
+    // Parse and enrich based on the configured provider
+    const event = PROVIDER === 'alchemy' ? parseAlchemyTransaction(payload) : parseHeliusTransaction(payload)
+    const signals = evaluateEventSignals(event)
+    const enrichedPayload = PROVIDER === 'alchemy' ? enrichAlchemyPayloadWithSignals(payload, signals) : enrichHeliusPayloadWithSignals(payload, signals)
+    const tokenMint = enrichedPayload._memeTerminal?.tokenMint || null
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('events')
+      .insert([
+        {
+          payload: enrichedPayload,
+          token_mint: tokenMint,
+          token_name: enrichedPayload._memeTerminal?.name || enrichedPayload._memeTerminal?.tokenName || null,
+          chain: 'Solana',
+          signal_count: signals.length
+        }
+      ])
+      .select('id')
+      .single()
+
+    if (insertError) {
+      console.error('Failed to save event:', insertError)
+      return
+    }
+
+    if (inserted?.id && signals.length > 0) {
+      const signalRows = signals.map((signal) => ({
+        event_id: inserted.id,
+        token_mint: tokenMint,
+        type: signal.type,
+        title: signal.title,
+        details: signal.details,
+        confidence: signal.confidence,
+        metadata: signal.metadata || {}
+      }))
+
+      const { error: signalError } = await supabase.from('signals').insert(signalRows)
+      if (signalError) console.error('Failed to save signals:', signalError)
+    }
+
+    if (tokenMint) {
+      try {
+        await persistTokenAnalytics(supabase, enrichedPayload, tokenMint, signals)
+      } catch (analyticsError) {
+        console.error('Failed to persist token analytics:', analyticsError)
+      }
+    }
+
+    await ably.channels.get('memes:events').publish('event', {
+      signature: event.signature,
+      slot: event.slot,
+      blockTime: event.blockTime,
+      signals,
+      tokenMint: enrichedPayload._memeTerminal?.tokenMint || null,
+      provider: PROVIDER
+    })
+  } catch (error) {
+    console.error('Helius stream message error', error)
+  }
+})
+
+ws.on('close', () => {
+  console.warn('Helius stream closed. Reconnect manually or restart worker.')
+})
+
+ws.on('error', (error: Error) => {
+  console.error('Helius stream error', error)
+})

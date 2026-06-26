@@ -1,0 +1,37 @@
+{
+  "type": "transaction",
+  "version": "1.0",
+  "slot": 12345678,
+  "blockTime": 1710000000,
+  "signature": "5Nq7wKx...",
+  "transaction": {
+    "message": {
+      "accountKeys": [
+        "4Nd1mJ...",
+        "2W7q9k..."
+      ],
+      "instructions": [
+        {
+          "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "parsed": {
+            "type": "transfer",
+            "info": {
+              "source": "4Nd1mJ...",
+              "destination": "2W7q9k...",
+              "amount": "1000000",
+              "tokenAmount": {
+                "amount": "1000000",
+                "decimals": 6,
+                "uiAmount": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "meta": {
+    "err": null,
+    "fee": 5000
+  }
+}
